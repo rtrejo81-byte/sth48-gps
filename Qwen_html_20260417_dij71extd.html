@@ -1,0 +1,287 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>STH 48 - Captura GPS Masiva</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; font-family: Arial, sans-serif; }
+        body { background: #f0f0f0; padding: 10px; }
+        .header { background: #2196F3; color: white; padding: 15px; border-radius: 8px; margin-bottom: 10px; text-align: center; }
+        .upload-section { background: white; padding: 20px; border-radius: 8px; margin-bottom: 10px; text-align: center; }
+        .client-card { background: white; padding: 15px; margin-bottom: 10px; border-radius: 8px; box-shadow: 0 2px 4px rgba(0,0,0,0.1); }
+        .client-name { font-weight: bold; color: #333; margin-bottom: 5px; }
+        .client-info { color: #666; font-size: 14px; margin-bottom: 10px; }
+        .btn { padding: 10px 20px; border: none; border-radius: 5px; cursor: pointer; font-size: 14px; margin: 5px; }
+        .btn-gps { background: #4CAF50; color: white; }
+        .btn-upload { background: #FF9800; color: white; font-size: 16px; padding: 15px 30px; }
+        .btn-export { background: #2196F3; color: white; width: 100%; padding: 15px; font-size: 16px; margin-top: 20px; }
+        .btn:disabled { background: #ccc; }
+        .status { padding: 10px; margin: 10px 0; border-radius: 5px; text-align: center; }
+        .status.success { background: #d4edda; color: #155724; }
+        .status.pending { background: #fff3cd; color: #856404; }
+        .coords { background: #e7f3ff; padding: 8px; border-radius: 5px; margin: 10px 0; font-family: monospace; font-size: 12px; }
+        .progress { background: #2196F3; color: white; padding: 15px; border-radius: 8px; margin-bottom: 10px; }
+        .progress-bar { background: rgba(255,255,255,0.3); height: 20px; border-radius: 10px; margin-top: 10px; overflow: hidden; }
+        .progress-fill { background: #4CAF50; height: 100%; transition: width 0.3s; }
+        #fileInput { display: none; }
+        .stats { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 10px; margin: 10px 0; }
+        .stat-box { background: white; padding: 10px; border-radius: 5px; text-align: center; }
+        .stat-number { font-size: 24px; font-weight: bold; color: #2196F3; }
+        .stat-label { font-size: 12px; color: #666; }
+    </style>
+</head>
+<body>
+    <div class="header">
+        <h1>📡 STH 48 - Captura GPS Masiva</h1>
+        <p>Carga masiva de clientes desde CSV</p>
+    </div>
+
+    <!-- SECCIÓN DE CARGA CSV -->
+    <div class="upload-section" id="uploadSection">
+        <h2>📂 Cargar Lista de Clientes</h2>
+        <p>Sube tu archivo CSV exportado de Excel</p>
+        <input type="file" id="fileInput" accept=".csv" onchange="loadCSV(event)">
+        <button class="btn btn-upload" onclick="document.getElementById('fileInput').click()">
+            📁 Seleccionar CSV
+        </button>
+        <p style="margin-top: 10px; font-size: 12px; color: #666;">
+            Formato: ITEM,NOMBRE_CLIENTE,ND,TAP,COORDENADA,COMENTARIO
+        </p>
+    </div>
+
+    <!-- ESTADÍSTICAS -->
+    <div class="stats" id="statsSection" style="display: none;">
+        <div class="stat-box">
+            <div class="stat-number" id="totalClients">0</div>
+            <div class="stat-label">Total Clientes</div>
+        </div>
+        <div class="stat-box">
+            <div class="stat-number" id="completedClients">0</div>
+            <div class="stat-label">Completados</div>
+        </div>
+        <div class="stat-box">
+            <div class="stat-number" id="pendingClients">0</div>
+            <div class="stat-label">Pendientes</div>
+        </div>
+    </div>
+
+    <!-- BARRA DE PROGRESO -->
+    <div class="progress" id="progressSection" style="display: none;">
+        <div>Progreso: <span id="completed">0</span> / <span id="total">0</span> clientes</div>
+        <div class="progress-bar">
+            <div class="progress-fill" id="progressFill" style="width: 0%"></div>
+        </div>
+    </div>
+
+    <!-- LISTA DE CLIENTES -->
+    <div id="clientList"></div>
+
+    <!-- BOTÓN EXPORTAR -->
+    <button class="btn btn-export" id="exportBtn" onclick="exportToCSV()" style="display: none;">
+        📥 Exportar Datos con GPS
+    </button>
+
+    <script>
+        let clients = [];
+
+        // Cargar CSV
+        function loadCSV(event) {
+            const file = event.target.files[0];
+            if (!file) return;
+
+            const reader = new FileReader();
+            reader.onload = function(e) {
+                const text = e.target.result;
+                parseCSV(text);
+            };
+            reader.readAsText(file);
+        }
+
+        // Parsear CSV
+        function parseCSV(text) {
+            const lines = text.split('\n');
+            clients = [];
+            
+            // Saltar header (primera línea)
+            for (let i = 1; i < lines.length; i++) {
+                const line = lines[i].trim();
+                if (!line) continue;
+                
+                // Manejar comillas en CSV
+                const matches = line.match(/(".*?"|[^",\s]+)(?=\s*,|\s*$)/g);
+                if (!matches || matches.length < 4) continue;
+                
+                // Limpiar comillas
+                const cols = matches.map(col => col.replace(/^"|"$/g, '').trim());
+                
+                clients.push({
+                    item: cols[0] || '',
+                    name: cols[1] || '',
+                    nd: cols[2] || '',
+                    tap: cols[4] || '',
+                    existingCoords: cols[6] || '',
+                    comment: cols[7] || '',
+                    lat: '',
+                    lon: '',
+                    status: cols[6] ? 'completed' : 'pending'
+                });
+            }
+
+            if (clients.length > 0) {
+                document.getElementById('uploadSection').style.display = 'none';
+                document.getElementById('statsSection').style.display = 'grid';
+                document.getElementById('progressSection').style.display = 'block';
+                document.getElementById('exportBtn').style.display = 'block';
+                renderClients();
+                updateStats();
+                alert(`✅ Cargados ${clients.length} clientes exitosamente`);
+            } else {
+                alert('❌ No se pudieron cargar los datos. Verifica el formato del CSV.');
+            }
+        }
+
+        // Capturar GPS
+        function captureGPS(id) {
+            const btn = document.getElementById(`btn-${id}`);
+            const status = document.getElementById(`status-${id}`);
+            
+            if (!navigator.geolocation) {
+                status.innerHTML = '<div class="status error">GPS no soportado</div>';
+                return;
+            }
+
+            btn.disabled = true;
+            btn.textContent = '📍 Capturando...';
+
+            navigator.geolocation.getCurrentPosition(
+                (position) => {
+                    const lat = position.coords.latitude.toFixed(6);
+                    const lon = position.coords.longitude.toFixed(6);
+                    const accuracy = position.coords.accuracy.toFixed(1);
+                    
+                    const client = clients.find(c => c.item == id);
+                    if (client) {
+                        client.lat = lat;
+                        client.lon = lon;
+                        client.accuracy = accuracy;
+                        client.timestamp = new Date().toISOString();
+                        client.status = "completed";
+                        saveData();
+                    }
+
+                    status.innerHTML = `
+                        <div class="status success">
+                            ✅ GPS capturado<br>
+                            <div class="coords">
+                                📍 ${lat}, ${lon}<br>
+                                📏 Precisión: ${accuracy}m
+                            </div>
+                        </div>
+                    `;
+                    btn.textContent = '✅ Capturado';
+                    renderClients();
+                    updateStats();
+                },
+                (error) => {
+                    let msg = 'Error desconocido';
+                    switch(error.code) {
+                        case error.PERMISSION_DENIED: msg = "Permiso denegado"; break;
+                        case error.POSITION_UNAVAILABLE: msg = "GPS no disponible"; break;
+                        case error.TIMEOUT: msg = "Tiempo agotado"; break;
+                    }
+                    status.innerHTML = `<div class="status error">❌ ${msg}</div>`;
+                    btn.disabled = false;
+                    btn.textContent = '📍 Capturar GPS';
+                },
+                { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 }
+            );
+        }
+
+        // Renderizar lista
+        function renderClients() {
+            const container = document.getElementById('clientList');
+            container.innerHTML = '';
+
+            clients.forEach(client => {
+                const isCompleted = client.lat || client.existingCoords;
+                const div = document.createElement('div');
+                div.className = 'client-card';
+                
+                let coordsDisplay = '';
+                if (client.existingCoords && !client.lat) {
+                    coordsDisplay = `<div class="coords">📍 Coordenada existente: ${client.existingCoords}</div>`;
+                } else if (client.lat) {
+                    coordsDisplay = `<div class="coords">📍 GPS capturado: ${client.lat}, ${client.lon}</div>`;
+                }
+                
+                div.innerHTML = `
+                    <div class="client-name">${client.item}. ${client.name}</div>
+                    <div class="client-info">
+                        ND: ${client.nd} | TAP: ${client.tap}
+                    </div>
+                    ${coordsDisplay}
+                    <div id="status-${client.item}"></div>
+                    ${!isCompleted ? `
+                        <button class="btn btn-gps" id="btn-${client.item}" 
+                                onclick="captureGPS(${client.item})">
+                            📍 Capturar GPS
+                        </button>
+                    ` : '<div class="status success">✅ Completado</div>'}
+                `;
+                container.appendChild(div);
+            });
+        }
+
+        // Actualizar estadísticas
+        function updateStats() {
+            const completed = clients.filter(c => c.lat || c.existingCoords).length;
+            const pending = clients.length - completed;
+            const percent = clients.length > 0 ? (completed / clients.length * 100) : 0;
+            
+            document.getElementById('totalClients').textContent = clients.length;
+            document.getElementById('completedClients').textContent = completed;
+            document.getElementById('pendingClients').textContent = pending;
+            document.getElementById('completed').textContent = completed;
+            document.getElementById('total').textContent = clients.length;
+            document.getElementById('progressFill').style.width = percent + '%';
+        }
+
+        // Guardar en localStorage
+        function saveData() {
+            localStorage.setItem('sth48_data', JSON.stringify(clients));
+        }
+
+        // Exportar CSV
+        function exportToCSV() {
+            let csv = 'ITEM,NOMBRE_CLIENTE,ND,TAP,LATITUD,LONGITUD,PRECISION,FECHA,ESTADO,COMENTARIO\n';
+            clients.forEach(c => {
+                csv += `${c.item},"${c.name}",${c.nd},${c.tap},${c.lat || ''},${c.lon || ''},${c.accuracy || ''},${c.timestamp || ''},${c.status},"${c.comment || ''}"\n`;
+            });
+
+            const blob = new Blob([csv], { type: 'text/csv' });
+            const url = window.URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = `STH48_GPS_Completo_${new Date().toISOString().split('T')[0]}.csv`;
+            a.click();
+        }
+
+        // Cargar datos guardados
+        window.onload = function() {
+            const saved = localStorage.getItem('sth48_data');
+            if (saved) {
+                clients = JSON.parse(saved);
+                if (clients.length > 0) {
+                    document.getElementById('uploadSection').style.display = 'none';
+                    document.getElementById('statsSection').style.display = 'grid';
+                    document.getElementById('progressSection').style.display = 'block';
+                    document.getElementById('exportBtn').style.display = 'block';
+                    renderClients();
+                    updateStats();
+                }
+            }
+        };
+    </script>
+</body>
+</html>
